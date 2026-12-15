@@ -23,6 +23,18 @@ const PROFANITY_LIST = [
   'إرهابي', 'متطرف', 'عنصري', 'تمييز'
 ];
 
+// A term only matches when it is not glued to another letter: "كلب" must not match
+// inside "كلبش", and "ass" must not match inside "class". JavaScript's \b is ASCII
+// only, so it treats every Arabic letter as a non-word character and never matches
+// Arabic at all; the old `\\b${word}\\b|${word}` pattern silently fell back to the
+// second branch and matched fragments. Unicode letter lookarounds work for both scripts.
+// The Arabic definite article and its prepositions are part of the same word, so
+// "الكلب" and "بالكلب" keep matching as they did before.
+const ARABIC_PREFIX = '(?:[وفبلك]?ال|لل)';
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const buildTermRegex = (word) =>
+  new RegExp(`(?<!\\p{L})(?:${ARABIC_PREFIX})?${escapeRegex(word)}(?!\\p{L})`, 'giu');
+
 /**
  * فحص النص عن وجود كلمات نابية
  * @param {string} text - النص المراد فحصه
@@ -34,9 +46,7 @@ function hasProfanity(text) {
   const lowerText = text.toLowerCase().trim();
   
   for (let word of PROFANITY_LIST) {
-    // البحث عن الكلمة كاملة أو كجزء من الكلمة
-    const regex = new RegExp(`\\b${word}\\b|${word}`, 'gi');
-    if (regex.test(lowerText)) {
+    if (buildTermRegex(word).test(lowerText)) {
       return true;
     }
   }
@@ -55,9 +65,10 @@ function filterProfanity(text) {
   let filteredText = text;
   
   for (let word of PROFANITY_LIST) {
-    const regex = new RegExp(`\\b${word}\\b|${word}`, 'gi');
-    const replacement = '*'.repeat(word.length);
-    filteredText = filteredText.replace(regex, replacement);
+    // Keep any Arabic prefix in place and mask only the term itself.
+    filteredText = filteredText.replace(buildTermRegex(word), (match) =>
+      match.slice(0, match.length - word.length) + '*'.repeat(word.length)
+    );
   }
   
   return filteredText;
@@ -75,8 +86,7 @@ function getProfanityWords(text) {
   const foundWords = [];
   
   for (let word of PROFANITY_LIST) {
-    const regex = new RegExp(`\\b${word}\\b|${word}`, 'gi');
-    if (regex.test(lowerText)) {
+    if (buildTermRegex(word).test(lowerText)) {
       foundWords.push(word);
     }
   }
@@ -117,3 +127,8 @@ function validateText(text, lang = 'ar') {
 }
 
 console.log('✅ Profanity Filter System loaded successfully');
+
+// Allows the filter to be loaded by Node for tests; browsers keep using the globals above.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { PROFANITY_LIST, hasProfanity, filterProfanity, getProfanityWords, validateText };
+}
